@@ -44,6 +44,7 @@ Setup PHP with required extensions, php.ini configuration, code-coverage support
   - [Nightly Build Setup](#nightly-build-setup)
   - [Debug Build Setup](#debug-build-setup)
   - [Thread Safe Setup](#thread-safe-setup)
+  - [ASAN Build Setup](#asan-build-setup)
   - [Force Update Setup](#force-update-setup)
   - [Verbose Setup](#verbose-setup)
   - [Multi-Arch Setup](#multi-arch-setup)
@@ -531,6 +532,13 @@ On GitHub Actions you can assign the `setup-php` step an `id`, you can use the s
 - By default, it is set to `nts`.
 - See [thread safe setup](#thread-safe-setup) for more info.
 
+#### `asan` (optional)
+
+- Specify to set up PHP with AddressSanitizer (ASAN) for memory error detection.
+- Accepts `true` or `false`.
+- Only available for PHP 8.0 and above on Linux runners.
+- See [ASAN build setup](#asan-build-setup) for more info.
+
 #### `update` (optional)
 
 - Specify to update PHP on the runner to the latest patch version.
@@ -651,6 +659,54 @@ jobs:
       env:
         phpts: ts # specify ts or nts
 ```
+
+### ASAN Build Setup
+
+> Set up PHP with AddressSanitizer (ASAN) for memory error detection.
+
+- ASAN builds include both `AddressSanitizer` and `UndefinedBehaviorSanitizer (UBSan)`.
+- Only available for PHP 8.0 and above on Linux based runners.
+- Useful for detecting memory errors such as buffer overflows, use-after-free, and memory leaks.
+
+```yaml
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    name: Setup PHP with ASAN
+    steps:
+    - name: Setup PHP
+      uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.5'
+      env:
+        asan: true
+```
+
+You can combine ASAN with other options:
+
+```yaml
+- name: Setup PHP with ASAN and thread safety
+  uses: shivammathur/setup-php@v2
+  with:
+    php-version: '8.5'
+  env:
+    asan: true
+    phpts: ts
+```
+
+With `asan: true`, subsequent steps in the same job inherit `ASAN_OPTIONS=detect_leaks=0`, `UBSAN_OPTIONS=halt_on_error=1`, `ZEND_DONT_UNLOAD_MODULES=1`, and `USE_ZEND_ALLOC=0` by default.
+
+Set a variable in the setup step's `env` to override its default for the rest of the job. To enable leak checks for a single test step, set `ASAN_OPTIONS` on that step.
+
+```yaml
+- name: Run PHPUnit with leak detection
+  run: vendor/bin/phpunit
+  env:
+    ASAN_OPTIONS: detect_leaks=1
+```
+
+> [!NOTE]
+> - ASAN builds have a performance overhead due to the instrumentation, so they are recommended for testing and debugging only.
 
 ### Force Update Setup
 
@@ -1080,7 +1136,7 @@ Many users and organizations support setup-php via [GitHub Sponsors](https://git
 - [Node.js dependencies](https://github.com/shivammathur/setup-php/network/dependencies "Node.js dependencies")
 - [aaronparker/VcRedist](https://github.com/aaronparker/VcRedist "VcRedist PowerShell package")
 - [mlocati/powershell-phpmanager](https://github.com/mlocati/powershell-phpmanager "Package to handle PHP on windows")
-- [ppa:ondrej/php](https://launchpad.net/~ondrej/+archive/ubuntu/php "Packaging active PHP packages")
+- [Sury PHP packages](https://packages.sury.org/php/) and the [setup-php mirror](https://ppa.setup-php.com/sury/)
 - [shivammathur/cache-extensions](https://github.com/shivammathur/cache-extensions "GitHub action to help with caching PHP extensions")
 - [shivammathur/composer-cache](https://github.com/shivammathur/composer-cache "Cache composer releases")
 - [shivammathur/homebrew-extensions](https://github.com/shivammathur/homebrew-extensions "Tap for PHP extensions on MacOS")

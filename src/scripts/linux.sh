@@ -104,7 +104,7 @@ filter_packages() {
 add_extension_helper() {
   local extension=$1
   packages=(php"$version"-"$extension")
-  add_ppa ondrej/php >/dev/null 2>&1 || update_ppa ondrej/php
+  add_ppa >/dev/null 2>&1
   [ "${debug:?}" = "debug" ] && check_package php"$version"-"$extension"-dbgsym && packages+=(php"$version"-"$extension"-dbgsym)
   (check_package "${packages[0]}" && install_packages "${packages[@]}") || pecl_install "$extension"
   add_extension_log "$extension" "Installed and enabled"
@@ -124,7 +124,11 @@ add_devtools() {
 
 # Function to setup PHP from the shivammathur/php-builder builds.
 setup_php_builder() {
-  run_script "php-builder" "${runner:?}" "$version" "${debug:?}" "${ts:?}"
+  if [[ -n "${asan:-}" && "$version" =~ ${no_asan_builds:?} ]]; then
+    add_log "${cross:?}" "PHP" "ASAN is only supported for PHP 8.0+"
+    exit 1
+  fi
+  run_script "php-builder" "${runner:?}" "$version" "${debug:?}" "${ts:?}" "${asan:-}"
 }
 
 # Function to setup PHP 5.3, PHP 5.4 and PHP 5.5.
@@ -217,7 +221,7 @@ get_php_packages() {
 
 # Function to install packaged PHP
 add_packaged_php() {
-  add_ppa ondrej/php >/dev/null 2>&1 || update_ppa ondrej/php
+  add_ppa >/dev/null 2>&1
   IFS=' ' read -r -a packages <<<"$(get_php_packages)"
   install_packages "${packages[@]}"
 }
@@ -237,7 +241,9 @@ update_php() {
 # Function to install PHP.
 add_php() {
   if [ "${runner:?}" = "self-hosted" ] || [ "${use_builds_cache:-true}" = "false" ]; then
-    if [[ "$version" =~ ${php_builder_versions:?} || "$ts" = "zts" ]]; then
+    # Sury's Ubuntu archive does not publish the PHP CLI debug symbols.
+    if [[ "$version" =~ ${php_builder_versions:?} || "$ts" = "zts" || -n "${asan:-}" ||
+          ( "$debug" = "debug" && "$ID $ID_LIKE" == *ubuntu* ) ]]; then
         setup_php_builder
     else
       add_packaged_php
