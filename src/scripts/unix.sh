@@ -79,6 +79,10 @@ check_builds_cache_runner() {
 
 # Function to configure environment for ASAN builds.
 configure_asan() {
+  if [[ "$version" = pre ]]; then
+    add_log "$cross" "PHP" "Pre-installed PHP version is not ASan, please specify a PHP version to setup ASan PHP"
+    exit 1
+  fi
   use_builds_cache=false
   update=true
   add_env ASAN_OPTIONS "${ASAN_OPTIONS:-detect_leaks=0}"
@@ -92,11 +96,11 @@ read_env() {
   if [[ "${SETUP_PHP_TRACE:-0}" =~ ^[12]$ ]]; then
     set -x
   fi
-  update="${update:-${UPDATE:-false}}"
+  update="${update:-${UPDATE:-true}}"
   use_builds_cache="${use_builds_cache:-${use_package_cache:-}}"
   [ "${debug:-${DEBUG:-false}}" = "true" ] && debug=debug && update=true || debug=release
   [[ "${phpts:-${PHPTS:-nts}}" = "ts" || "${phpts:-${PHPTS:-nts}}" = "zts" ]] && ts=zts && update=true || ts=nts
-  [[ "${asan:-${ASAN:-false}}" = "true" ]] && asan=asan && configure_asan || asan=
+  [[ "$OSTYPE" = linux* && "${asan:-${ASAN:-false}}" = "true" ]] && asan=asan && configure_asan || asan=
   fail_fast="${fail_fast:-${FAIL_FAST:-false}}"
   [[ ( -z "$ImageOS" && -z "$ImageVersion" ) ||
      ( -n "$RUNNER_ENVIRONMENT" && "$RUNNER_ENVIRONMENT" = "self-hosted" ) ||
@@ -117,16 +121,6 @@ read_env() {
   if [[ "$runner" = "github" && $_runner = "self-hosted" ]]; then
     fail_fast=true
     add_log "$cross" "Runner" "Runner set as github in self-hosted environment"
-  fi
-
-  # Set Update to true if the ubuntu github image does not have PHP PPA.
-  if [[ "$runner" = "github" && "${ImageOS}" =~ ubuntu.* ]]; then
-    if ! check_ppa ondrej/php; then
-      update=true
-      echo '' | sudo tee /tmp/sp_update >/dev/null 2>&1
-    elif [ -e /tmp/sp_update ]; then
-      update=true
-    fi
   fi
 
   export fail_fast
@@ -317,7 +311,6 @@ check_pre_installed() {
   if [ "$version" = "pre" ]; then
     if [ -n "$php_config" ]; then
       version="$(php_semver | cut -c 1-3)"
-      update=false
     else
       fail_fast=true
       add_log "$cross" "PHP" "No pre-installed PHP version found"

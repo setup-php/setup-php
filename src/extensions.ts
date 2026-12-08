@@ -32,8 +32,8 @@ export async function addExtensionDarwin(
         add_script += await utils.parseExtensionSource(extension, ext_prefix);
         return;
       // match 7.4relay...8.6relay
-      // match 5.3blackfire...8.5blackfire
-      // match 5.3blackfire-(semver)...8.5blackfire-(semver)
+      // match 5.3blackfire...8.6blackfire
+      // match 5.3blackfire-(semver)...8.6blackfire-(semver)
       // match couchbase, event, geos, ibm_db2, pdo_ibm, pdo_oci, oci8, http, pecl_http
       // match 5.3ioncube...8.5ioncube
       // match 7.0phalcon3...7.3phalcon3, 7.2phalcon4...7.4phalcon4, and 7.4phalcon5...8.4phalcon5
@@ -41,7 +41,7 @@ export async function addExtensionDarwin(
       case /^(7\.4|8\.[0-6])relay(-v?\d+\.\d+\.\d+|-nightly)?$/.test(
         version_extension
       ):
-      case /^(5\.[3-6]|7\.[0-4]|8\.[0-5])blackfire(-\d+\.\d+\.\d+)?$/.test(
+      case /^(5\.[3-6]|7\.[0-4]|8\.[0-6])blackfire(-\d+\.\d+\.\d+)?$/.test(
         version_extension
       ):
       case /^couchbase|^event|^gearman$|^geos$|^ibm_db2$|^pdo_ibm$|^pdo_oci$|^oci8$|^(pecl_)?http|^pdo_firebird$/.test(
@@ -146,14 +146,15 @@ export async function addExtensionWindows(
       case /^none$/.test(ext_name):
         add_script += '\nDisable-AllShared';
         break;
-      // match 5.3blackfire...8.5blackfire
-      // match 5.3blackfire-(semver)...8.5blackfire-(semver)
+      // match 5.3blackfire...8.6blackfire
+      // match 5.3blackfire-(semver)...8.6blackfire-(semver)
       // match ibm_db2, pdo_ibm, pdo_oci and oci8
       // match 5.3ioncube...8.5ioncube
       // match 7.0phalcon3...7.3phalcon3, 7.2phalcon4...7.4phalcon4, and 7.4phalcon5...8.4phalcon5
       // match 7.1pecl_http...8.5pecl_http and 7.1http...8.5http
+      // match unversioned http and pecl_http on 8.6 because Add-Http installs the latest release
       // match 7.0zephir_parser...8.5zephir_parser
-      case /^(5\.[3-6]|7\.[0-4]|8\.[0-5])blackfire(-\d+\.\d+\.\d+)?$/.test(
+      case /^(5\.[3-6]|7\.[0-4]|8\.[0-6])blackfire(-\d+\.\d+\.\d+)?$/.test(
         version_extension
       ):
       case /^ibm_db2$|^pdo_ibm$|^pdo_oci$|^oci8$|^pdo_firebird$/.test(
@@ -164,6 +165,7 @@ export async function addExtensionWindows(
         version_extension
       ):
       case /^(7\.[1-4]|8\.[0-5])(pecl_)?http/.test(version_extension):
+      case /^8\.6(pecl_)?http$/.test(version_extension):
       case /(?<!5\.[3-6])(pdo_)?sqlsrv$/.test(version_extension):
       case /^(7\.[0-4]|8\.[0-5])zephir_parser(-v?\d+\.\d+\.\d+)?$/.test(
         version_extension
@@ -180,7 +182,7 @@ export async function addExtensionWindows(
         add_script += await utils.joins(
           '\nAdd-Extension',
           ext_name,
-          ext_version
+          ext_version.replace('stable', '')
         );
         break;
       // match extensions for compiling from source
@@ -278,8 +280,8 @@ export async function addExtensionLinux(
         add_script += await utils.parseExtensionSource(extension, ext_prefix);
         return;
       // match 7.4relay...8.6relay
-      // match 5.3blackfire...8.5blackfire
-      // match 5.3blackfire-(semver)...8.5blackfire-(semver)
+      // match 5.3blackfire...8.6blackfire
+      // match 5.3blackfire-(semver)...8.6blackfire-(semver)
       // match 5.3pdo_cubrid...7.2php_cubrid, 5.3cubrid...7.4cubrid
       // match couchbase, geos, ibm_db2, pdo_ibm, pdo_oci, oci8, http, pecl_http
       // match 5.3ioncube...8.5ioncube
@@ -288,7 +290,7 @@ export async function addExtensionLinux(
       case /^(7\.4|8\.[0-6])relay(-v?\d+\.\d+\.\d+|-nightly)?$/.test(
         version_extension
       ):
-      case /^(5\.[3-6]|7\.[0-4]|8\.[0-5])blackfire(-\d+\.\d+\.\d+)?$/.test(
+      case /^(5\.[3-6]|7\.[0-4]|8\.[0-6])blackfire(-\d+\.\d+\.\d+)?$/.test(
         version_extension
       ):
       case /^((5\.[3-6])|(7\.[0-2]))pdo_cubrid$|^((5\.[3-6])|(7\.[0-4]))cubrid$/.test(

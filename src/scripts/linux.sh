@@ -104,7 +104,7 @@ filter_packages() {
 add_extension_helper() {
   local extension=$1
   packages=(php"$version"-"$extension")
-  add_ppa >/dev/null 2>&1
+  add_ppa ondrej/php >/dev/null 2>&1 || update_ppa ondrej/php
   [ "${debug:?}" = "debug" ] && check_package php"$version"-"$extension"-dbgsym && packages+=(php"$version"-"$extension"-dbgsym)
   (check_package "${packages[0]}" && install_packages "${packages[@]}") || pecl_install "$extension"
   add_extension_log "$extension" "Installed and enabled"
@@ -221,7 +221,7 @@ get_php_packages() {
 
 # Function to install packaged PHP
 add_packaged_php() {
-  add_ppa >/dev/null 2>&1
+  add_ppa ondrej/php >/dev/null 2>&1 || update_ppa ondrej/php
   IFS=' ' read -r -a packages <<<"$(get_php_packages)"
   install_packages "${packages[@]}"
 }
