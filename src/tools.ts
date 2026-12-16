@@ -48,10 +48,10 @@ export interface ToolData {
   type?: string;
   function?: ToolFunction;
   alias?: string;
+  requires_pie?: boolean;
   url: string;
   uri?: string;
   error?: string;
-  fallback?: ToolFallback;
 }
 
 /**
@@ -69,6 +69,7 @@ interface ToolConfig {
   type?: string;
   function?: ToolFunction;
   alias?: string;
+  requires_pie?: boolean;
   domain?: string;
   extension?: string;
   fetch_latest?: 'true' | 'false';
@@ -76,18 +77,7 @@ interface ToolConfig {
   version_parameter?: string;
   version_prefix?: string;
   packagist?: string;
-  fallback?: ToolFallback;
 }
-
-type ToolFallback = Pick<
-  ToolConfig,
-  | 'repository'
-  | 'domain'
-  | 'extension'
-  | 'fetch_latest'
-  | 'version_parameter'
-  | 'version_prefix'
-> & {type: 'phar'};
 
 /**
  * Regex to match a checksum suffix in a tool release - tool:version@sha256:<hash>
@@ -280,7 +270,7 @@ export async function getVersion(
   const composer_regex = /^composer:(stable|preview|snapshot|[12])$/;
   const constraint_regex = /[><=^~]+.*/;
   const major_minor_regex = /^\d+(\.\d+)?$/;
-  data.version = version.replace(/v?(\d)/, '$1').replace(/\.x/, '');
+  data.version = version.replace(/v?(\d)/, '$1').replace(/\.[x*]$/, '');
   switch (true) {
     case composer_regex.test(data.release):
     case semver_regex.test(data.version):
@@ -312,36 +302,50 @@ export async function getRelease(
     : data.tool;
 }
 
+function getToolConfigs(): Record<string, ToolConfig> {
+  const file = path.join(dirname, '../src/configs/tools.json');
+  const configs: Record<string, ToolConfig> = JSON.parse(
+    fs.readFileSync(file, 'utf8')
+  );
+  for (const [tool, config] of Object.entries(configs)) {
+    if (config.alias) configs[config.alias] ??= {...config, tool};
+  }
+  return configs;
+}
+
 /**
- * Function to add/move composer in the tools list
+ * Install Composer first and hoist PIE when requested or required by a tool.
  *
  * @param tools_list
  */
-export async function filterList(tools_list: string[]): Promise<string[]> {
+export async function filterList(
+  tools_list: string[],
+  configs = getToolConfigs()
+): Promise<string[]> {
   const regex_any = /^composer($|:.*)/;
   const regex_valid =
     /^composer:?($|preview$|snapshot$|v?\d+(\.\d+)?$|v?\d+\.\d+\.\d+[\w-]*$)/;
-  const matches: string[] = tools_list.filter(tool => {
-    const parsed = extractChecksum(tool);
-    return (
-      regex_valid.test(parsed.release) ||
-      (regex_any.test(parsed.release) &&
-        (parsed.checksum !== undefined || parsed.error !== undefined))
-    );
-  });
   let composer = 'composer';
-  tools_list = tools_list.filter(
-    tool => !regex_any.test(extractChecksum(tool).release)
-  );
-  switch (true) {
-    case matches[0] == undefined:
-      break;
-    default:
-      composer = matches.at(-1)!.replace(/v(\d\S*)/, '$1');
-      break;
-  }
-  tools_list.unshift(composer);
-  return tools_list;
+  let pie: string | undefined;
+  const tools = tools_list.filter(tool => {
+    const parsed = extractChecksum(tool.replace(/\s+/g, ''));
+    if (regex_any.test(parsed.release)) {
+      if (regex_valid.test(parsed.release) || parsed.checksum || parsed.error) {
+        composer = tool.replace(/v(\d\S*)/, '$1');
+      }
+      return false;
+    }
+    if (/^pie(:|$)/.test(parsed.release)) {
+      if (!pie || tool !== 'pie') pie = tool;
+      return false;
+    }
+    const name = parsed.release.split(':')[0];
+    if (!parsed.error && configs[name]?.requires_pie) {
+      pie ??= 'pie';
+    }
+    return true;
+  });
+  return pie ? [composer, pie, ...tools] : [composer, ...tools];
 }
 
 /**
@@ -411,6 +415,23 @@ export async function addArchive(data: ToolData): Promise<string> {
 }
 
 /**
+ * Load the tool's compatibility and setup hooks for a PHAR that uses PIE.
+ */
+async function addToolWithPie(data: ToolData): Promise<string> {
+  const file = data.tool + (await utils.scriptExtension(data.os));
+  const src = path.join(dirname, '../src/scripts/tools', file);
+  const command = await utils.getCommand(data.os, 'tool_with_pie');
+  const args = [
+    data.url,
+    data.tool,
+    data.version_parameter,
+    data.version || 'latest'
+  ];
+  if (data.checksum) args.push(data.checksum);
+  return '. ' + utils.safeArg(src, data.os) + '\n' + command + args.join(' ');
+}
+
+/**
  * Helper function to get script to setup a tool using composer
  *
  * @param data
@@ -421,23 +442,7 @@ export async function addPackage(data: ToolData): Promise<string> {
   const args = [parts[1], data.release, parts[0] + '/', data.scope]
     .map(a => utils.safeArg(a, data.os))
     .join(' ');
-  if (!data.fallback) return command + args;
-  const fallback = await getData(
-    data.release.replace(/\.\*$/, ''),
-    data.php_version,
-    data.os,
-    data.fallback
-  );
-  // A failed version lookup must not prevent a successful Composer install.
-  if (fallback.error) return command + args;
-  return (
-    command +
-    args +
-    ' ' +
-    utils.safeArg(fallback.url, data.os) +
-    ' ' +
-    (fallback.version_parameter || '""')
-  );
+  return command + args;
 }
 
 /**
@@ -682,11 +687,8 @@ export async function getData(
   release: string,
   php_version: string,
   os: string,
-  overrides: ToolConfig = {}
+  configs = getToolConfigs()
 ): Promise<ToolData> {
-  const json_file_path = path.join(dirname, '../src/configs/tools.json');
-  const json_file: string = fs.readFileSync(json_file_path, 'utf8');
-  const json_objects: Record<string, ToolConfig> = JSON.parse(json_file);
   release = release.replace(/\s+/g, '');
   const checksum_data = extractChecksum(release);
   release = checksum_data.release;
@@ -694,33 +696,16 @@ export async function getData(
   const tool = parts[0];
   const version = parts[1];
   let config: ToolConfig & {tool: string};
-  if (Object.hasOwn(json_objects, tool)) {
-    config = {...json_objects[tool], tool};
+  if (Object.hasOwn(configs, tool)) {
+    config = {tool, ...configs[tool]};
+  } else if (tool.includes('/')) {
+    config = {
+      tool: tool.split('/')[1],
+      repository: tool,
+      type: 'composer'
+    };
   } else {
-    const key: string | undefined = Object.keys(json_objects).find(
-      (key: string) => {
-        return json_objects[key].alias == tool;
-      }
-    );
-    if (key) {
-      config = {...json_objects[key], tool: key};
-    } else if (tool.includes('/')) {
-      config = {
-        tool: tool.split('/')[1],
-        repository: tool,
-        type: 'composer'
-      };
-    } else {
-      config = {tool};
-    }
-  }
-  config = {...config, ...overrides};
-  if (
-    checksum_data.checksum &&
-    config.type === 'composer' &&
-    config.fallback?.type === 'phar'
-  ) {
-    config = {...config, ...config.fallback};
+    config = {tool};
   }
   const github = 'https://github.com';
   const domain = config.domain ?? github;
@@ -747,8 +732,8 @@ export async function getData(
     packagist: config.packagist ?? config.repository ?? '',
     type: config.type,
     function: config.function,
-    alias: config.alias,
-    fallback: config.fallback
+    requires_pie: config.requires_pie,
+    alias: config.alias
   };
   data.checksum = checksum_data.checksum;
   data.error = checksum_data.error;
@@ -781,9 +766,6 @@ export const functionRecord: Record<
 /**
  * Function to check if a tool supports checksum verification
  *
- * Only tools downloaded as archives via add_tool support it, so composer
- * packages and tools set up using custom package scripts do not.
- *
  * @param data
  */
 export async function supportsChecksum(data: ToolData): Promise<boolean> {
@@ -815,9 +797,11 @@ export async function addTools(
   } else {
     script += await utils.stepLog('Setup Tools', os);
   }
-  const tools_list = await filterList(await utils.CSVArray(tools_csv));
-  await utils.asyncForEach(tools_list, async function (release: string) {
-    const data: ToolData = await getData(release, php_version, os);
+  const requested = await utils.CSVArray(tools_csv);
+  const configs = getToolConfigs();
+  const tools_list = await filterList(requested, configs);
+  for (const release of tools_list) {
+    const data = await getData(release, php_version, os, configs);
     script += '\n';
     switch (true) {
       case data.error !== undefined:
@@ -830,6 +814,15 @@ export async function addTools(
           'Checksum verification is not supported for ' + data.tool,
           data.os
         );
+        break;
+      case release === 'pie' && !requested.includes('pie'):
+        // Only an implicit dependency may fall back to the default PIE URL.
+        script +=
+          (os === 'win32' ? '$pie_url = ' : 'pie_url=') +
+          JSON.stringify(data.url);
+        break;
+      case 'phar' === data.type && data.requires_pie:
+        script += await addToolWithPie(data);
         break;
       case 'phar' === data.type:
         script += await addArchive(data);
@@ -844,6 +837,7 @@ export async function addTools(
           data.version,
           data.os
         );
+        if (data.checksum) script += ' ' + data.checksum;
         break;
       case 'custom-function' === data.type:
         if (!data.function) {
@@ -868,7 +862,7 @@ export async function addTools(
         );
         break;
     }
-  });
+  }
 
   return script;
 }

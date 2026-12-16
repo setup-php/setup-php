@@ -1,4 +1,6 @@
 patch_pdo_cubrid() {
+  . "${scripts:?}"/extensions/patches/cubrid.sh
+  patch_cubrid
   if [[ ${version:?} =~ ^7\.[0-2]$ ]] && [ -f cubrid_driver7.c ]; then
     # Match the PHP 7 PDO callbacks and store zvals with the PHP 7 hash API.
     sed -i.bak \

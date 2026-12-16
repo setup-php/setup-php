@@ -11,6 +11,11 @@ parse_args() {
   up_var="${up_ext_name}_${suffix}"
   ! [[ "$suffix" =~ .*PREFIX|LIBS|PATH.* ]] && hyp='-'
   output=$(echo "${!var} ${!up_var}" | sed "s/, *$hyp/ $hyp/g" | sed -E "s/^,|,$//g")
+  # GCC 15 defaults to C23, which rejects old-style declarations in Xdebug 3.0-3.3.
+  if [[ "$os" = Linux && "$suffix" = CONFIGURE_PREFIX_OPTS &&
+        "${3:-$1}" = xdebug-3.[0-3].* && " $output" != *" CFLAGS="* ]]; then
+    output+=" CFLAGS=-std=gnu17"
+  fi
   echo "$output" | xargs -n 1 | sort | uniq | xargs
 }
 
@@ -41,9 +46,9 @@ add_lib_log() {
 check_lib() {
   local lib=$1
   if [ "$os" = "Linux" ]; then
-    [ "x$(dpkg -s "$lib" 2>/dev/null | grep Status)" != "x" ]
+    dpkg -s "$lib" 2>/dev/null | grep -q '^Status:'
   else
-    [ "x$(find "${brew_prefix:?}"/Cellar -maxdepth 1 -name "$lib")" != "x" ]
+    [ -n "$(find "${brew_prefix:?}"/Cellar -maxdepth 1 -name "$lib")" ]
   fi
 }
 
@@ -101,6 +106,7 @@ run_group() {
   local log=$2
   echo "$command" | sudo tee ./run_group.sh >/dev/null 2>&1
   echo "$GROUP$log"
+  # shellcheck source=/dev/null
   . ./run_group.sh
   local status=$?
   rm ./run_group.sh
@@ -110,10 +116,9 @@ run_group() {
 
 patch_extension() {
   local extension=$1
-  # shellcheck source=.
   . "${scripts:?}"/extensions/patches/common.sh
   if [ -e "${scripts:?}"/extensions/patches/"$extension".sh ]; then
-    # shellcheck source=.
+    # shellcheck source=/dev/null
     . "${scripts:?}"/extensions/patches/"$extension".sh
     patch_"${extension}"
   fi
@@ -164,7 +169,7 @@ add_extension_from_source() {
   source="$url/$org/$repo"
   libraries="$(get_libraries "$extension")"
   opts="$(parse_args "$extension" CONFIGURE_OPTS)"
-  prefix_opts="$(parse_args "$extension" CONFIGURE_PREFIX_OPTS)"
+  prefix_opts="$(parse_args "$extension" CONFIGURE_PREFIX_OPTS "$slug")"
   suffix_opts="$(parse_args "$extension" CONFIGURE_SUFFIX_OPTS)"
   sub_dir="$(parse_args "$extension" PATH)"
   step_log "Setup $slug"

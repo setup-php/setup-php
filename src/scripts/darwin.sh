@@ -186,7 +186,9 @@ update_dependencies() {
 get_brewed_php() {
   cellar="$brew_prefix"/Cellar
   php_cellar="$cellar"/php
-  if [ -d "$cellar" ] && ! [[ "$(find "$cellar" -maxdepth 1 -name "php@$version*" | wc -l 2>/dev/null)" -eq 0 ]]; then
+  if [ -z "$php_config" ] || grep -Eq -- '--enable-((maintainer-)?zts|debug)' "$php_config"; then
+    echo 'false'
+  elif [ -d "$cellar" ] && ! [[ "$(find "$cellar" -maxdepth 1 -name "php@$version*" | wc -l 2>/dev/null)" -eq 0 ]]; then
     php_semver
   elif [ -d "$php_cellar" ] && ! [[ "$(find "$php_cellar" -maxdepth 1 -name "$version*" | wc -l 2>/dev/null)" -eq 0 ]]; then
     php_semver
@@ -268,6 +270,7 @@ add_php_config() {
   elif [ "$ini" = "none" ]; then
     echo '' | sudo tee "${ini_file[@]}" >/dev/null 2>&1
   fi
+  sudo rm -f /tmp/php"${version:?}"_extensions
 }
 
 # Function to get scan directory.
@@ -289,7 +292,7 @@ setup_php() {
   step_log "Setup PHP"
   php_config="$(command -v php-config 2>/dev/null)"
   check_pre_installed
-  existing_version=$([[ "$update" = false || "$(uname -m)" != "x86_64" ]] && get_brewed_php || echo false)
+  existing_version=$([[ "${update:?}" = false || "$(uname -m)" != "x86_64" ]] && get_brewed_php || echo false)
   status="Found"
   if [[ "$version" =~ ${old_versions:?} ]]; then
     run_script "php5-darwin" "${version/./}" >/dev/null 2>&1
@@ -340,12 +343,12 @@ scripts="$src"/scripts
 ext_tap=shivammathur/homebrew-extensions
 php_tap=shivammathur/homebrew-php
 export HOMEBREW_CHANGE_ARCH_TO_ARM=1
+export HOMEBREW_DEVELOPER=1
 export HOMEBREW_NO_AUTO_UPDATE=1
 export HOMEBREW_NO_ENV_HINTS=1
 export HOMEBREW_NO_INSTALL_CLEANUP=1
 export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
 
-# shellcheck source=.
 . "${scripts:?}"/unix.sh
 . "${scripts:?}"/tools/brew.sh
 . "${scripts:?}"/tools/retry.sh

@@ -46,24 +46,28 @@ add_ibm_libxml2_link() {
 
 # Function to install IBM Db2 CLI driver.
 add_cli_driver() {
-  local os arch archive url tmp libs
-  if [ -d "$ibm_cli" ]; then
+  local os arch archive url fallback_url tmp libs library=libdb2.so.1
+  local curl_opts=("${curl_opts[@]}" --connect-timeout 10 --retry 2)
+  os=$(uname -s)
+  [ "$os" = "Darwin" ] && library=libdb2.dylib
+  if [ -s "$ibm_cli/lib/$library" ]; then
     return 0
   fi
-  os=$(uname -s)
   arch=$(uname -m)
   archive=$(get_cli_archive "$os" "$arch") || return 1
   url="https://public.dhe.ibm.com/ibmdl/export/pub/software/data/db2/drivers/odbc_cli/$archive"
+  fallback_url="https://download.boulder.ibm.com/ibmdl/export/pub/software/data/db2/drivers/odbc_cli/$archive"
   tmp=/tmp/$archive
-  get -q -n "$tmp" "$url"
-  sudo mkdir -p "$ibm_home"
-  sudo tar -xzf "$tmp" -C "$ibm_home"
+  get -q -n "$tmp" "$url" "$fallback_url" || return 1
+  sudo mkdir -p "$ibm_home" || return 1
+  sudo tar -xzf "$tmp" -C "$ibm_home" || return 1
   sudo rm -f "$tmp"
   if [ ! -d "$ibm_cli" ]; then
     local extracted
     extracted=$(find "$ibm_home" -maxdepth 1 -type d -name 'clidriver*' | head -n 1)
     [ -n "$extracted" ] && sudo mv "$extracted" "$ibm_cli"
   fi
+  [ -s "$ibm_cli/lib/$library" ] || return 1
   if [ "$os" = "Linux" ]; then
     echo "$ibm_cli/lib" | sudo tee /etc/ld.so.conf.d/ibm_db2.conf >/dev/null
     sudo ldconfig
@@ -77,11 +81,10 @@ add_cli_driver() {
 
 # Function to install ibm_db2 and pdo_ibm.
 add_ibm_helper() {
+  export IBM_DB_HOME="$ibm_cli"
+  export LD_LIBRARY_PATH="$IBM_DB_HOME/lib"
   if ! shared_extension "$ext"; then
     status='Installed and enabled'
-    export IBM_DB_HOME="$ibm_cli"
-    export LD_LIBRARY_PATH="$IBM_DB_HOME/lib"
-    add_env DYLD_LIBRARY_PATH "$IBM_DB_HOME/lib"
     local configure_flag
     if [ "$ext" = 'ibm_db2' ]; then
       configure_flag="--with-IBM_DB2=$IBM_DB_HOME"
@@ -91,10 +94,15 @@ add_ibm_helper() {
     read -r "${ext}_CONFIGURE_PREFIX_OPTS" <<< "SED=sed"
     read -r "${ext}_CONFIGURE_OPTS" <<< "--with-php-config=$(command -v php-config) $configure_flag"
     patch_phpize
-    add_extension_from_source "$ext" https://github.com php "pecl-database-$ext" master extension get
+    # The build checks that PHP can load the module before we fix its library path.
+    DYLD_FALLBACK_LIBRARY_PATH="$IBM_DB_HOME/lib" \
+      add_extension_from_source "$ext" https://github.com php "pecl-database-$ext" master extension get
     restore_phpize
   else
     enable_extension "$ext" extension
+  fi
+  if [ "$os" = "Darwin" ] && otool -L "${ext_dir:?}/$ext.so" | grep -q '^[[:space:]]*libdb2\.dylib '; then
+    sudo install_name_tool -change libdb2.dylib "$IBM_DB_HOME/lib/libdb2.dylib" "$ext_dir/$ext.so"
   fi
 }
 
@@ -113,5 +121,4 @@ add_ibm() {
   check_extension "$ext" && add_license_log
 }
 
-# shellcheck source=.
 . "${scripts:?}"/extensions/patches/phpize.sh

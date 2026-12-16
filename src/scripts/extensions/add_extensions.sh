@@ -1,6 +1,6 @@
 # Function to log result of installing extension.
 add_extension_log() {
-  if check_extension ${1%%-*}; then
+  if check_extension "${1%%-*}"; then
     add_log "${tick:?}" "$1" "$2"
   else
     add_log "${cross:?}" "$1" "${3:-Could not install $1 on PHP ${semver:?}}"
@@ -64,7 +64,8 @@ enable_extension() {
         priority="${3:-20}";
         mod_priority_line="$(grep -E "^$1=" "${src:?}/configs/mod_priority")";
         [ -n "$mod_priority_line" ] && priority=$(echo "$mod_priority_line" | cut -d'=' -f 2)
-        (echo "; priority=$priority"; echo "$2=${ext_dir:?}/$1.so") | sudo tee "$mod" >/dev/null
+        local module="${4:-${ext_dir:?}/$1.so}"
+        (echo "; priority=$priority"; echo "$2=$module") | sudo tee "$mod" >/dev/null
       fi
       sudo phpenmod -v "$version" "$1" >/dev/null 2>&1
     else
@@ -191,6 +192,23 @@ get_pecl_version() {
   fi
   # PECL orders releases by version, so select the first acceptable state.
   echo "$response" | grep -Eio "$pattern" | head -n 1 | cut -d '>' -f 2 | cut -d '<' -f 1
+}
+
+# Install a prebuilt extension with PIE and enable it for the selected PHP.
+pie_install() {
+  [ -n "${pie_path:-}" ] || return 1
+  local extension=$1 package=$2
+  local pie_args=(install "$package" --no-interaction --skip-enable-extension --no-build-tools-check --no-system-dependencies-check
+    "--with-php-config=${php_config:?}" --suppress-download-url-method=composer-default
+    --suppress-download-url-method=pre-packaged-source --make-parallel-jobs=1)
+  # Use the runner's Composer authentication for GitHub release downloads under sudo.
+  # Skip VCS version detection for PIE's own project and system library scans for prebuilt binaries.
+  sudo COMPOSER_HOME="${composer_home:?}" COMPOSER_ROOT_VERSION=1.0.0 PKG_CONFIG_LIBDIR=/dev/null PKG_CONFIG_PATH= \
+    "$(command -v php)" "$pie_path" "${pie_args[@]}" || return 1
+  sudo rm -f /tmp/php"${version:?}"_extensions
+  # Resolve prebuilt modules against the active PHP build when sharing an INI.
+  enable_extension "$extension" extension '' "$extension.so" || return 1
+  check_extension "$extension"
 }
 
 # Function to install PECL extensions and accept default options
