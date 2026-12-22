@@ -70,23 +70,32 @@ export async function parseVersion(version: string): Promise<string> {
   switch (true) {
     case /^pre(-installed)?$/.test(version):
       return 'pre';
-    case /^(latest|lowest|highest|nightly|master|\d+\.x)$/.test(version):
+    case /^(latest|lowest|highest|nightly|master|\d+\.x)$/.test(version): {
       for (const manifestURL of await getManifestURLS()) {
-        const fetchResult = await fetch.fetch(manifestURL);
-        if (fetchResult['data'] ?? false) {
-          const resolved: unknown = JSON.parse(fetchResult['data'])[version];
-          if (resolved === undefined) {
-            throw new Error(`Invalid PHP version: ${version.slice(0, 20)}`);
+        const {data} = await fetch.fetch(manifestURL);
+        if (!data) continue;
+        try {
+          const resolved: unknown = JSON.parse(data)?.[version];
+          if (typeof resolved === 'string' && /^\d+\.\d+$/.test(resolved)) {
+            return resolved;
           }
-          if (typeof resolved !== 'string' || !/^\d+\.\d+$/.test(resolved)) {
-            throw new Error(
-              `Invalid PHP version in manifest: ${typeof resolved === 'string' ? resolved.slice(0, 10) : typeof resolved}`
-            );
-          }
-          return resolved;
+        } catch {
+          // A mirror may return an HTML error page with HTTP 200.
+          continue;
         }
       }
-      throw new Error(`Could not fetch the PHP version manifest.`);
+      const bundled = path.join(dirname, '../src/configs/php-versions.json');
+      const fallback = JSON.parse(fs.readFileSync(bundled, 'utf8'))[version];
+      if (typeof fallback !== 'string' || !/^\d+\.\d+$/.test(fallback)) {
+        throw new Error(`Invalid PHP version: ${version.slice(0, 20)}`);
+      }
+      core.issueCommand(
+        'warning',
+        {},
+        `Using bundled PHP version manifest: ${version} resolves to ${fallback}`
+      );
+      return fallback;
+    }
     default:
       if (!/^\d+(\.\d+){0,2}$/.test(version)) {
         throw new Error(`Invalid PHP version: ${version.slice(0, 20)}`);
@@ -242,6 +251,37 @@ export function sanitizeShellInput(value: string, strict = false): string {
   return value.replace(pattern, '');
 }
 
+/** Batch adjacent unpinned Homebrew installs and retain their fallback commands. */
+export function optimizeScript(script: string, os: string): string {
+  if (os !== 'darwin') return script;
+
+  // Custom installers include the line that sources their helper.
+  const brew =
+    /^add_brew_extension (\w+) (?:zend_)?extension$|^\. .+\.sh"?\nadd_\w+ (couchbase|event|gearman|geos|pdo_firebird|(?:pdo_)?sqlsrv|(?:pecl_)?http)$/gm;
+  const commands = [...script.matchAll(brew)];
+  let result = '';
+  let end = 0;
+  for (let i = 0; i < commands.length;) {
+    const start = commands[i].index;
+    result += script.slice(end, start);
+    const formulae = new Set<string>();
+    let handlers = '';
+    do {
+      const command = commands[i++];
+      const formula =
+        command[1] ?? (command[2] === 'http' ? 'pecl_http' : command[2]);
+      formulae.add(formula);
+      handlers += `\nbrew_extension_reported ${formula} || {\n${command[0]}\n}`;
+      end = command.index + command[0].length;
+    } while (commands[i]?.index === end + 1);
+    result +=
+      formulae.size > 1
+        ? 'prepare_brew_extensions ' + [...formulae].join(' ') + handlers
+        : script.slice(start, end);
+  }
+  return result + script.slice(end);
+}
+
 /**
  * Function to break extension csv into an array
  *
@@ -250,27 +290,20 @@ export function sanitizeShellInput(value: string, strict = false): string {
 export async function extensionArray(
   extension_csv: string
 ): Promise<Array<string>> {
-  switch (extension_csv) {
-    case '':
-    case ' ':
-      return [];
-    default:
-      return [
-        extension_csv.match(/(^|,\s?)none(\s?,|$)/) ? 'none' : '',
-        ...extension_csv
-          .split(',')
-
-          .map(function (extension: string) {
-            extension = extension.trim().replace(/^\\\s*/, '');
-            if (/.+-.+\/.+@.+/.test(extension)) {
-              return extension;
-            }
-            return extension
-              .toLowerCase()
-              .replace(/^(:)?(php[-_]|none|zend )|(-[^-]*)-/, '$1$3');
-          })
-      ].filter(Boolean);
+  const extensions: string[] = [];
+  let disableAll = false;
+  for (const item of extension_csv.split(',')) {
+    let extension = item.trim().replace(/^\\\s*/, '');
+    if (!/.+-.+\/.+@.+/.test(extension)) {
+      extension = extension
+        .toLowerCase()
+        .replace(/^(:)?(php[-_]|zend )|(-[^-]*)-/, '$1$3');
+    }
+    if (extension === 'none') disableAll = true;
+    else if (extension) extensions.push(extension);
   }
+  if (disableAll) extensions.unshift('none');
+  return extensions;
 }
 
 /**
@@ -396,7 +429,7 @@ export async function getUnsupportedLog(
 }
 
 /**
- * Function to get command to setup tools
+ * Function to get command to set up tools
  *
  * @param os
  * @param suffix
@@ -484,7 +517,7 @@ export async function customPackage(
     '../src/scripts/' + type + '/' + pkg_name + script_extension
   );
   const command: string = await getCommand(os, pkg_name);
-  return '\n. ' + script + '\n' + command + version;
+  return '\n. ' + safeArg(script, os) + '\n' + command + version;
 }
 
 /**

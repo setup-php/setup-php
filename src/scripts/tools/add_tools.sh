@@ -33,7 +33,7 @@ get_tool_version() {
 configure_composer() {
   tool_path=$1
   sudo ln -sf "$tool_path" "$tool_path.phar"
-  php -r "try {\$p=new Phar('$tool_path.phar', 0);exit(0);} catch(Exception \$e) {exit(1);}"
+  sudo "$(command -v php)" -r 'try {$p=new Phar($argv[1], 0);exit(0);} catch(Exception $e) {exit(1);}' -- "$tool_path.phar"
   if [ $? -eq 1 ]; then
     add_log "${cross:?}" "composer" "Could not download composer"
     exit 1
@@ -128,12 +128,12 @@ set_composer_auth_helper() {
 
 # Function to set composer environment variables.
 set_composer_env() {
-  composer_env="${src:?}"/configs/composer.env
+  local composer_env="${src:?}"/configs/composer.env
   if [ -n "$COMPOSER_PROCESS_TIMEOUT" ]; then
-    sed_arg="s/COMPOSER_PROCESS_TIMEOUT.*/COMPOSER_PROCESS_TIMEOUT=$COMPOSER_PROCESS_TIMEOUT/"
-    sed -i "$sed_arg" "$composer_env" 2>/dev/null || sed -i '' "$sed_arg" "$composer_env"
+    add_env_path <(sed "s/^COMPOSER_PROCESS_TIMEOUT=.*/COMPOSER_PROCESS_TIMEOUT=$COMPOSER_PROCESS_TIMEOUT/" "$composer_env")
+  else
+    add_env_path "$composer_env"
   fi
-  add_env_path "$composer_env"
   if [ -n "$COMPOSER_ALLOW_PLUGINS" ]; then
     echo "$COMPOSER_ALLOW_PLUGINS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | while IFS= read -r plugin; do
       composer global config --no-plugins "allow-plugins.$plugin" true >/dev/null 2>&1
@@ -264,7 +264,8 @@ add_tool() {
   add_path "$tool_path_dir" verify
   add_path "$tool_cache_path_dir"
   IFS="," read -r -a url <<<"$url"
-  cache_key=$(get_sha256 "${url[0]}" | head -c 16)
+  # Include all fallback URLs and skip older entries keyed only by the first URL.
+  cache_key=$(get_sha256 "v2:$1" | head -c 16)
   cache_path="$tool_cache_path_dir/${tool}-${cache_key}"
   use_cache=true
   is_mutable_tool_url "${url[0]}" && use_cache=false
@@ -277,6 +278,8 @@ add_tool() {
     if [ -n "$checksum" ] && ! verify_checksum "$cache_path" "$checksum"; then
       sudo rm -f "$cache_path"
       status_code="checksum_mismatch"
+    elif [ "${4:-}" = --prefetched ]; then
+      sudo install -m 755 "$cache_path" "$tool_path" || status_code="000"
     else
       sudo cp -a "$cache_path" "$tool_path"
     fi

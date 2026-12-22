@@ -49,6 +49,7 @@ export interface ToolData {
   function?: ToolFunction;
   alias?: string;
   requires_pie?: boolean;
+  prefetch?: boolean;
   url: string;
   uri?: string;
   error?: string;
@@ -317,6 +318,7 @@ function getToolConfigs(): Record<string, ToolConfig> {
  * Install Composer first and hoist PIE when requested or required by a tool.
  *
  * @param tools_list
+ * @param configs
  */
 export async function filterList(
   tools_list: string[],
@@ -498,7 +500,8 @@ export async function addComposer(data: ToolData): Promise<string> {
   const getcomposer = data.domain;
   const cds = 'https://dl.cloudsmith.io';
   const spc = 'https://artifacts.setup-php.com';
-  const filename = `composer-${data.php_version}-${channel}.phar`;
+  const php = data.php_version === 'pre' ? '$version' : data.php_version;
+  const filename = `composer-${php}-${channel}.phar`;
   const releases_url = `${github}/shivammathur/composer-cache/releases/latest/download/${filename}`;
   const cds_url = `${cds}/public/shivammathur/composer-cache/raw/files/${filename}`;
   const spc_url = `${spc}/composer/${filename}`;
@@ -532,6 +535,8 @@ export async function addComposer(data: ToolData): Promise<string> {
   }
   const use_cache: boolean = (await utils.readEnv('NO_TOOLS_CACHE')) !== 'true';
   data.url = use_cache ? `${cache_url},${source_url}` : source_url;
+  data.prefetch =
+    data.php_version !== 'pre' && data.url.startsWith(releases_url);
   data.version_parameter = data.version + skip_composer_github_auth;
   return await addArchive(data);
 }
@@ -648,13 +653,13 @@ export async function addPhive(data: ToolData): Promise<string> {
  * @param data
  */
 export async function addPHPUnitTools(data: ToolData): Promise<string> {
-  /* istanbul ignore next */
-  if (data.version === 'latest') {
+  const latest = data.version === 'latest';
+  if (latest && data.php_version !== 'pre') {
     data.version =
       (await packagist.search(data.packagist, data.php_version)) ?? 'latest';
   }
   data.url = await getPharUrl(data);
-  if (data.url.match(/-\d+/)) {
+  if (latest && data.url.match(/-\d+/)) {
     data.url += ',' + data.url.replace(/-(\d+)\.\d+\.\d+/, '-$1');
   }
   return await addArchive(data);
@@ -682,6 +687,7 @@ export async function addWPCLI(data: ToolData): Promise<string> {
  * @param release
  * @param php_version
  * @param os
+ * @param configs
  */
 export async function getData(
   release: string,
@@ -785,11 +791,13 @@ export async function supportsChecksum(data: ToolData): Promise<boolean> {
  * @param tools_csv
  * @param php_version
  * @param os
+ * @param prefetch Primary URLs to download during PHP installation
  */
 export async function addTools(
   tools_csv: string,
   php_version: string,
-  os: string
+  os: string,
+  prefetch?: string[]
 ): Promise<string> {
   let script = '\n';
   if (tools_csv === 'none') {
@@ -837,7 +845,6 @@ export async function addTools(
           data.version,
           data.os
         );
-        if (data.checksum) script += ' ' + data.checksum;
         break;
       case 'custom-function' === data.type:
         if (!data.function) {
@@ -862,6 +869,7 @@ export async function addTools(
         );
         break;
     }
+    if (data.prefetch) prefetch?.push(data.url.split(',')[0]);
   }
 
   return script;

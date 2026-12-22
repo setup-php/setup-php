@@ -54,10 +54,6 @@ Function Get-Oci8DLL() {
 # Function to restore OCI DLLs missing from a cached PHP build.
 Function Add-BundledOci() {
   $bundleVersion = $installed.FullVersion
-  # PHP 8.2.34 is the last Windows PHP 8.2 release containing the OCI DLLs.
-  if($version -eq '8.2' -and [version]$installed.Version -gt [version]'8.2.34') {
-    $bundleVersion = '8.2.34'
-  }
   $threadSafety = if($ts) { '' } else { '-nts' }
   $compiler = if($installed.VCVersion -ge 16) { 'vs' } elseif($version -eq '7.4') { 'vc' } else { 'VC' }
   $asset = "php-$bundleVersion$threadSafety-Win32-$compiler$($installed.VCVersion)-$arch.zip"
@@ -94,7 +90,7 @@ Function Add-Oci() {
         Add-BundledOci
       }
       if($version -lt '5.6' -and $extension -eq 'oci8') {
-        Add-Content -Value "`r`nextension=php_oci8.dll" -Path $php_dir\php.ini
+        Add-Content -Value "`r`nextension=php_oci8.dll" -Path $installed.IniPath
       } else {
         Enable-PhpExtension $extension -Path $php_dir
       }
